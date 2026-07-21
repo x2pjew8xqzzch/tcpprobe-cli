@@ -3,8 +3,12 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"net"
 	"os"
+	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Result summarises every attempt made against one target.
@@ -52,4 +56,86 @@ func readTargets(path string) ([]string, error) {
 		return nil, fmt.Errorf("no targets found in %s", path)
 	}
 	return targets, nil
+}
+
+// probeTarget dials one target cfg.Attempts times and keeps the latency
+// distribution plus the last dial error.
+func probeTarget(target string, cfg Config) Result {
+	res := Result{Target: target, Sent: cfg.Attempts}
+	var total time.Duration
+	hasMin := false
+	for attempt := 0; attempt < cfg.Attempts; attempt++ {
+		start := time.Now()
+		conn, err := net.DialTimeout("tcp", target, cfg.Timeout)
+		elapsed := time.Since(start)
+		if err != nil {
+			res.LastErr = err.Error()
+			continue
+		}
+		conn.Close()
+
+		ms := float64(elapsed.Microseconds()) / 1000.0
+		res.OK++
+		total += elapsed
+		if !hasMin || ms < res.MinMS {
+			res.MinMS = ms
+			hasMin = true
+		}
+		if ms > res.MaxMS {
+			res.MaxMS = ms
+		}
+	}
+	if res.OK > 0 {
+		res.AvgMS = float64(total.Microseconds()) / 1000.0 / float64(res.OK)
+	}
+	res.Loss = float64(res.Sent-res.OK) / float64(res.Sent)
+	return res
+}
+
+// runProbes fans the target list out over cfg.Workers goroutines.
+func runProbes(targets []string, cfg Config) []Result {
+	workers := cfg.Workers
+	if workers > len(targets) {
+		workers = len(targets)
+	}
+	jobs := make(chan int)
+	results := make([]Result, len(targets))
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				results[index] = probeTarget(targets[index], cfg)
+			}
+		}()
+	}
+	for index := range targets {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+	return results
+}
+
+// sortResults reorders the report in place.
+func sortResults(results []Result, key string) {
+	switch key {
+	case "avg":
+		sort.SliceStable(results, func(i, j int) bool { return results[i].AvgMS < results[j].AvgMS })
+	case "loss":
+		sort.SliceStable(results, func(i, j int) bool { return results[i].Loss > results[j].Loss })
+	default:
+		sort.SliceStable(results, func(i, j int) bool { return results[i].Target < results[j].Target })
+	}
+}
+
+// anyFailed reports whether at least one attempt did not connect.
+func anyFailed(results []Result) bool {
+	for _, r := range results {
+		if r.OK < r.Sent {
+			return true
+		}
+	}
+	return false
 }
