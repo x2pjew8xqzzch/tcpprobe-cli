@@ -37,6 +37,12 @@ func TestParseFlagsRejectsBadWorkers(t *testing.T) {
 	}
 }
 
+func TestParseFlagsRejectsBadAttempts(t *testing.T) {
+	if _, _, err := parseFlags([]string{"--attempts", "21", "hosts.txt"}); err == nil {
+		t.Fatal("expected an error for too many attempts")
+	}
+}
+
 func TestParseFlagsRequiresTargetsFile(t *testing.T) {
 	if _, _, err := parseFlags([]string{"--workers", "4"}); err == nil {
 		t.Fatal("expected an error when the targets file is missing")
