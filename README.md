@@ -44,8 +44,10 @@ db.internal:5432      5     5   0%    2.10   2.35   2.88
 ```
 
 Loss is reported per target, so a single refused dial shows up as `20%` rather
-than a silent success. `--json` keeps the same fields in snake_case, which is
-handy when the run is piped into another check.
+than a silent success. A target that never connects keeps its last dial error
+in the JSON output and stays in the table, which is why `--sort loss` puts the
+worst rows first. `--json` keeps the same fields in snake_case, handy when the
+run is piped into another check.
 
 ## Exit codes
 
